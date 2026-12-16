@@ -23,8 +23,14 @@ slot each number tends to occupy), not any edge.
 Determinism
 -----------
 The RNG is seeded from ``(date, call-order)`` so a replay of the same
-date sequence reproduces the same tickets.  The histograms are cached
-per ``(min_val, max_val, number_predict, pool)`` and built once.
+date sequence reproduces the same tickets.
+
+No look-ahead
+-------------
+The histograms are rebuilt per target date from draws **strictly before**
+that date, so a backtest never sees its own outcome (or any later draw).
+They are cached per ``(min_val, max_val, number_predict, pool, cutoff)``
+so repeated tickets for one draw date reuse a single pass over history.
 """
 
 from __future__ import annotations
@@ -49,7 +55,8 @@ class SlotSamplerStrategy(PredictModel):
         Inclusive number range.
     lookback_days:
         Contract-only parameter, accepted for registry consistency and
-        ignored (the histograms are built once from the whole frame).
+        ignored (the histograms always use every draw strictly before the
+        target date).
     """
 
     def __init__(
@@ -65,6 +72,7 @@ class SlotSamplerStrategy(PredictModel):
         self.lookback_days = int(lookback_days)
         self._hist_cache: dict[tuple, list[tuple[list[int], list[int]]]] = {}
         self._call_counter: dict[tuple, int] = {}
+        self._draws_cache: dict[tuple, list[tuple[object, list[int]]]] = {}
 
     # ------------------------------------------------------------------
     # Helpers
@@ -75,24 +83,60 @@ class SlotSamplerStrategy(PredictModel):
         """Stable, hash-seed-independent signature for a pool."""
         return ",".join(str(n) for n in pool)
 
-    def _build_histograms(self, pool: tuple[int, ...]) -> list[tuple[list[int], list[int]]]:
+    def _semantics_key(self) -> tuple:
+        """Cache key for the flags that change what counts as a main number."""
+        return (
+            bool(getattr(self, "has_special", False)),
+            int(getattr(self, "special_position", 0)),
+            bool(getattr(self, "include_special_in_training", False)),
+        )
+
+    def _chronological_draws(self) -> list[tuple[object, list[int]]]:
+        """Return ``(date, sorted main numbers)`` pairs oldest → newest.
+
+        The ordering is explicit (stable sort on the ``date`` column) so
+        the cutoff filter below never depends on the row order of ``df``.
+        Cached because every target date reuses the same sequence.
+        """
+        key = self._semantics_key()
+        cached = self._draws_cache.get(key)
+        if cached is not None:
+            return cached
+
+        draws: list[tuple[object, list[int]]] = []
+        df = self.df
+        if df is not None and len(df):
+            ordered = df.sort_values(self.col_date, kind="mergesort")
+            for draw_date, result in zip(
+                ordered[self.col_date].tolist(),
+                ordered[self.col_result].tolist(),
+            ):
+                draws.append((draw_date, sorted(int(n) for n in self._main_numbers(result))))
+        self._draws_cache[key] = draws
+        return draws
+
+    def _build_histograms(
+        self,
+        pool: tuple[int, ...],
+        cutoff=None,
+    ) -> list[tuple[list[int], list[int]]]:
         """Return per-slot ``(values, weights)`` histograms over ``pool``.
 
-        Slot ``i`` tallies the ``i``-th smallest main number across every
-        historical draw (only values inside ``pool``).  An empty slot
-        falls back to a uniform distribution over the pool.
+        Slot ``i`` tallies the ``i``-th smallest main number across the
+        historical draws **strictly before** ``cutoff`` (all draws when
+        ``cutoff`` is ``None``; only values inside ``pool``).  An empty
+        slot falls back to a uniform distribution over the pool.
         """
         k = int(self.number_predict)
         counts: list[Counter] = [Counter() for _ in range(k)]
         pool_set = set(pool)
-        df = self.df
-        if df is not None and len(df):
-            for result in df[self.col_result]:
-                mains = sorted(self._main_numbers(result))
-                for i in range(min(k, len(mains))):
-                    value = int(mains[i])
-                    if value in pool_set:
-                        counts[i][value] += 1
+        for draw_date, mains in self._chronological_draws():
+            if cutoff is not None and not draw_date < cutoff:
+                continue
+            for i in range(min(k, len(mains))):
+                value = int(mains[i])
+                if value in pool_set:
+                    counts[i][value] += 1
         histograms: list[tuple[list[int], list[int]]] = []
         for counter in counts:
             if counter:
@@ -104,12 +148,23 @@ class SlotSamplerStrategy(PredictModel):
             histograms.append((values, weights))
         return histograms
 
-    def _histograms(self, pool: tuple[int, ...]) -> list[tuple[list[int], list[int]]]:
-        """Return the cached histograms for ``pool``, building on first use."""
-        key = (self.min_val, self.max_val, int(self.number_predict), self._pool_tag(pool))
+    def _histograms(self, pool: tuple[int, ...], cutoff=None) -> list[tuple[list[int], list[int]]]:
+        """Return the histograms for ``pool`` and ``cutoff``, building on first use.
+
+        ``cutoff`` is part of the cache key, so a later backtest row never
+        reuses histograms that included its own (or a future) draw.
+        """
+        key = (
+            self.min_val,
+            self.max_val,
+            int(self.number_predict),
+            self._pool_tag(pool),
+            self._semantics_key(),
+            str(cutoff),
+        )
         histograms = self._hist_cache.get(key)
         if histograms is None:
-            histograms = self._build_histograms(pool)
+            histograms = self._build_histograms(pool, cutoff=cutoff)
             self._hist_cache[key] = histograms
         return histograms
 
@@ -166,6 +221,9 @@ class SlotSamplerStrategy(PredictModel):
         numbers and sorted.  Successive calls for the same date use an
         incrementing counter in the seed, so the tickets differ.
 
+        The marginals are estimated from draws **strictly before** ``date``
+        only, so a backtest never learns from the draw it is predicting.
+
         When ``candidate_pool`` is given the histograms are restricted to
         the pool and every output number stays inside it.  Raises
         ``ValueError`` when the pool is smaller than ``number_predict``.
@@ -179,7 +237,7 @@ class SlotSamplerStrategy(PredictModel):
             if len(pool) < self.number_predict:  # pragma: no cover - defensive
                 raise ValueError(f"number range too small: {len(pool)} < {self.number_predict}")
 
-        histograms = self._histograms(pool)
+        histograms = self._histograms(pool, cutoff=date)
         counter_key = (str(date), self._pool_tag(pool), int(self.number_predict))
         idx = self._call_counter.get(counter_key, 0)
         self._call_counter[counter_key] = idx + 1

@@ -9,13 +9,14 @@ with Power 6/55 and Power 6/45 via ``render_prediction_base.py``.
 
 Note
 ----
-Power 5/35 uses ``TPD = 2`` (two main-number tickets per draw) and is
+Power 5/35 uses ``TPD = 4`` (four main-number tickets per draw) and is
 the only product where ``special_pick_required=True``.  Instead of
-wheeling through all 12 specials (which would yield ``2 × 12 = 24``
+wheeling through all 12 specials (which would yield ``4 × 12 = 48``
 tickets per draw), we set ``SPECIALS_TOP_N = 4`` so the base class
-overrides ``predict_special`` to return only the 4 most frequently
-drawn specials in the lookback window per draw date.  Effective cost
-becomes ``2 × 3 = 8`` tickets per draw.
+overrides ``predict_special`` to return only the 4 highest-ranked
+specials in the lookback window per draw date.  Effective cost becomes
+``4 × 4 = 16`` tickets per draw.  The generated ROI table reports that
+real count per strategy under ``Tickets/Draw``.
 
 "Special" mode (DD filter)
 --------------------------
@@ -63,7 +64,7 @@ class Power535PredictionSummaryGenerator(BasePowerPredictionSummaryGenerator):
     """Power 5/35 prediction summary generator."""
 
     PRODUCT_NAME: ClassVar[str] = "power_535"
-    TPD: ClassVar[int] = 4  # 2 mains × 3 hot specials = 6 tickets / draw
+    TPD: ClassVar[int] = 4  # 4 mains × 4 specials (SPECIALS_TOP_N) = 16 tickets / draw
     BEST_THRESHOLD: ClassVar[int] = 3
     OUTPUT_NAME: ClassVar[str] = "readme_535.md"
     PRODUCT_DISPLAY: ClassVar[str] = "Power 5/35"
