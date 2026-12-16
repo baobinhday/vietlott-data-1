@@ -53,7 +53,7 @@ from machine_learning.strategies.base import PredictModel
 from vietlott.config.prizes import get_prize_fn
 from vietlott.config.products import get_config
 
-# (strategy_name, tickets_per_day, model_instance) after backtest+evaluate
+# (strategy_name, main-number ticket budget per draw, model_instance) after backtest+evaluate
 StrategyEntry = Tuple[str, int, PredictModel]
 
 
@@ -74,9 +74,9 @@ class BasePowerPredictionSummaryGenerator:
     INCLUDES_PATTERN_HYBRID: ClassVar[bool] = False
     INVERSE_HYBRID_TOP_K: ClassVar[int] = 15
     # When set, override ``predict_special`` on every strategy to return only the
-    # top-N most frequent special numbers in the lookback window (per-draw),
-    # instead of wheeling through all of them.  Used by Power 5/35 to buy 2×4
-    # tickets/draw instead of 2×12.  ``None`` = leave the default behaviour.
+    # top-N ranked special numbers in the lookback window (per-draw), instead of
+    # wheeling through all of them.  Used by Power 5/35 to buy 4×4 tickets/draw
+    # instead of 4×12.  ``None`` = leave the default behaviour.
     SPECIALS_TOP_N: ClassVar[Optional[int]] = None
     SPECIALS_MODE: ClassVar[str] = "hot"  #  "hot", "cold", "long_absence", "markov_steiner", "intersection_la_mc"
     SPECIALS_LOOKBACK_DRAWS: ClassVar[int] = 60  # Số kỳ quay dùng làm cửa sổ quan sát lookback
@@ -500,7 +500,11 @@ class BasePowerPredictionSummaryGenerator:
                 draw_ids=eligible_ids,
             )
             model.evaluate()
-            results.append((name, tpd, model))
+            # Carry the model's OWN main-number budget, not the class default:
+            # strategies may override it (the Trio ensemble uses 6/draw while
+            # ``TPD`` is 4 or 30), and the report must not claim a budget the
+            # model never spent.
+            results.append((name, int(getattr(model, "time_predict", tpd)), model))
 
         return results
 
@@ -595,8 +599,12 @@ class BasePowerPredictionSummaryGenerator:
             if target_date in cache:
                 return cache[target_date]
 
-            # Filter prior draws (strictly before target_date)
+            # Filter prior draws (strictly before target_date) and force a
+            # chronological oldest → newest order: ``iloc`` slicing below
+            # must not depend on the row order of ``strategy.df``.
             prior_df = strategy.df[strategy.df["date"] < target_date]
+            sort_cols = ["date"] + [c for c in ("id",) if c in prior_df.columns]
+            prior_df = prior_df.sort_values(sort_cols, kind="mergesort")
             total_prior = len(prior_df)
 
             # Slice available window of draws
@@ -717,26 +725,54 @@ class BasePowerPredictionSummaryGenerator:
     # ROI comparison table
     # ------------------------------------------------------------------
 
+    def _actual_tickets_per_draw(self, model: PredictModel) -> float:
+        """Average number of tickets actually bought per backtested draw.
+
+        ``revenue()`` prices one ticket per evaluated row, and each row *is*
+        one bought ticket: one per main-number slot (``time_predict``), times
+        one per special number wheeled for products that pick a special
+        (Power 5/35).  So this — not ``TPD`` — is the count the cost implies.
+        """
+        df_eval = getattr(model, "df_backtest_evaluate", None)
+        df_backtest = getattr(model, "df_backtest", None)
+        if df_eval is None or df_backtest is None:
+            return 0.0
+        draws = len(df_backtest)
+        if not draws:
+            return 0.0
+        return len(df_eval) / draws
+
     def _roi_comparison_table(self, strategies: List[StrategyEntry]) -> str:
-        """Generate ROI comparison table sorted best → worst."""
+        """Generate ROI comparison table sorted best → worst.
+
+        ``Tickets/Draw`` is the average number of tickets the backtest
+        actually paid for: each strategy's own main-number budget (``Trio``
+        uses 6 while ``TPD`` is 4 for 5/35 and 6/45, 30 for 6/55) multiplied
+        by the special numbers wheeled when the product picks a special.
+        """
         rows = []
         for name, _tpd, model in strategies:
             cost, gain, profit = model.revenue()
             roi = (profit / cost * 100) if cost > 0 else 0.0
-            rows.append((name, cost, gain, profit, roi))
+            rows.append((name, cost, gain, profit, roi, self._actual_tickets_per_draw(model)))
 
         rows.sort(key=lambda x: x[4], reverse=True)
 
         medals = ["🥇", "🥈", "🥉"] + ["  "] * len(rows)
-        header = "| Rank | Strategy | Total Cost (VND) | Total Gain (VND) | Net Profit (VND) | ROI |"
-        sep = "|------|----------|-----------------|-----------------|-----------------|-----|"
+        header = "| Rank | Strategy | Tickets/Draw | Total Cost (VND) | Total Gain (VND) | Net Profit (VND) | ROI |"
+        sep = "|------|----------|--------------|-----------------|-----------------|-----------------|-----|"
         lines = [header, sep]
-        for i, (name, cost, gain, profit, roi) in enumerate(rows):
-            lines.append(f"| {medals[i]} {i + 1} | {name} | {cost:,} | {gain:,} | {profit:,} | {roi:.2f}% |")
+        for i, (name, cost, gain, profit, roi, tickets_per_draw) in enumerate(rows):
+            lines.append(
+                f"| {medals[i]} {i + 1} | {name} | {tickets_per_draw:.1f} "
+                f"| {cost:,} | {gain:,} | {profit:,} | {roi:.2f}% |"
+            )
 
         return f"""## 📊 Strategy Performance Comparison ({self.PRODUCT_DISPLAY})
 
-> Sorted by ROI (best → worst). All strategies backtested with **{self.TPD} tickets/draw**.
+> Sorted by ROI (best → worst). Costs are the tickets each strategy actually bought: its own
+> main-number budget per draw (default `TPD` = {self.TPD}; the Trio ensemble runs 6) times every
+> special number wheeled for this product — so the column above, not `TPD`, is the ticket count.
 
 {chr(10).join(lines)}
 """
@@ -931,6 +967,7 @@ class BasePowerPredictionSummaryGenerator:
 
         date_min = df_eval["date"].min()
         date_max = df_eval["date"].max()
+        tickets_per_draw_actual = self._actual_tickets_per_draw(model)
 
         return f"""### 🎲 {strategy_name}
 
@@ -938,10 +975,14 @@ class BasePowerPredictionSummaryGenerator:
 | Parameter | Value |
 |-----------|-------|
 | Strategy | {strategy_name} |
-| Tickets per day | {tickets_per_day} |
+| Main-number tickets per draw | {tickets_per_day} |
+| Tickets bought per draw (incl. specials) | {tickets_per_draw_actual:.1f} |
 | Ticket price | {model.ticket_price:,} VND |
 | Number range | {model.min_val} - {model.max_val} |
 | Numbers to pick | {model.number_predict} |
+
+> Cost counts every ticket bought: the main-number budget above times the special numbers
+> wheeled for this product. `Total predictions` below is that ticket count, not draws.
 
 #### Backtest Period
 | Metric | Value |
