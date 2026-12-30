@@ -47,13 +47,13 @@ class ReadmeTemplates:
 
 | Product | Raw NDJSON File | Dedicated Page | Official Results | `result` Field Structure |
 |---------|-----------------|----------------|------------------|--------------------------|
-| **Power 6/55** | [data/power655.jsonl](data/power655.jsonl) | [/power-6-55/](https://vietvudanh.github.io/vietlott-data/power-6-55/) | [Vietlott 6/55](https://vietlott.vn/vi/trung-thuong/ket-qua-trung-thuong/655) | `int[7]`: 6 main numbers (1–55) + **1 bonus number** (`result[6]`) |
-| **Mega 6/45** | [data/power645.jsonl](data/power645.jsonl) | [/mega-6-45/](https://vietvudanh.github.io/vietlott-data/mega-6-45/) | [Vietlott 6/45](https://vietlott.vn/vi/trung-thuong/ket-qua-trung-thuong/645) | `int[6]`: 6 winning numbers (1–45), **NO bonus number** |
-| **Power 5/35** | [data/power535.jsonl](data/power535.jsonl) | [/power-5-35/](https://vietvudanh.github.io/vietlott-data/power-5-35/) | [Vietlott 5/35](https://vietlott.vn/vi/trung-thuong/ket-qua-trung-thuong/535) | `int[6]`: 5 main numbers (1–35) + **1 special number** (`result[5]`) |
-| **Keno** | [data/keno.jsonl](data/keno.jsonl) | [/keno/](https://vietvudanh.github.io/vietlott-data/keno/) | [Vietlott Keno](https://vietlott.vn/vi/trung-thuong/ket-qua-trung-thuong/winning-number-keno) | `int[20]`: 20 numbers (1–80), plus `big_small` & `odd_even` |
-| **Max 3D** | [data/3d.jsonl](data/3d.jsonl) | [/max-3d/](https://vietvudanh.github.io/vietlott-data/max-3d/) | [Vietlott Max 3D](https://vietlott.vn/vi/trung-thuong/ket-qua-trung-thuong/max-3d) | `object`: 4 prize tiers (`Giải Đặc biệt`, `Nhất`, `Nhì`, `ba`) -> 20 3-digit strings |
-| **Max 3D Pro** | [data/3d_pro.jsonl](data/3d_pro.jsonl) | [/max-3d-pro/](https://vietvudanh.github.io/vietlott-data/max-3d-pro/) | [Vietlott Max 3D Pro](https://vietlott.vn/vi/trung-thuong/ket-qua-trung-thuong/max-3dpro) | `object`: 4 prize tiers -> 20 3-digit strings |
-| **Bingo18** | [data/bingo18.jsonl](data/bingo18.jsonl) | [/bingo18/](https://vietvudanh.github.io/vietlott-data/bingo18/) | [Vietlott Bingo18](https://vietlott.vn/vi/trung-thuong/ket-qua-trung-thuong/winning-number-bingo18) | `int[3]`: 3 numbers (1–6), plus `total` (3–18) & `large_small` |
+| **Power 6/55** | [data/power655.jsonl](data/power655.jsonl) | [/power-6-55/](https://vietvudanh.github.io/vietlott-data/power-6-55/) | [Vietlott 6/55](https://vietlott.vn/vi/san-pham/power-6-55/ket-qua.html) | `int[7]`: 6 main numbers (1–55) + **1 bonus number** (`result[6]`) |
+| **Mega 6/45** | [data/power645.jsonl](data/power645.jsonl) | [/mega-6-45/](https://vietvudanh.github.io/vietlott-data/mega-6-45/) | [Vietlott 6/45](https://vietlott.vn/vi/san-pham/mega-6-45/ket-qua.html) | `int[6]`: 6 winning numbers (1–45), **NO bonus number** |
+| **Power 5/35** | [data/power535.jsonl](data/power535.jsonl) | [/power-5-35/](https://vietvudanh.github.io/vietlott-data/power-5-35/) | [Vietlott 5/35](https://vietlott.vn/vi/san-pham/lotto-5-35/ket-qua.html) | `int[6]`: 5 main numbers (1–35) + **1 special number** (`result[5]`) |
+| **Keno** | [data/keno.jsonl](data/keno.jsonl) | [/keno/](https://vietvudanh.github.io/vietlott-data/keno/) | [Vietlott Keno](https://vietlott.vn/vi/san-pham/keno/ket-qua.html) | `int[20]`: 20 numbers (1–80), plus `big_small` & `odd_even` |
+| **Max 3D** | [data/3d.jsonl](data/3d.jsonl) | [/max-3d/](https://vietvudanh.github.io/vietlott-data/max-3d/) | [Vietlott Max 3D](https://vietlott.vn/vi/san-pham/max-3d/ket-qua.html) | `object`: 4 prize tiers (`Giải Đặc biệt`, `Nhất`, `Nhì`, `ba`) -> 20 3-digit strings |
+| **Max 3D Pro** | [data/3d_pro.jsonl](data/3d_pro.jsonl) | [/max-3d-pro/](https://vietvudanh.github.io/vietlott-data/max-3d-pro/) | [Vietlott Max 3D Pro](https://vietlott.vn/vi/san-pham/max-3d-pro/ket-qua.html) | `object`: 4 prize tiers -> 20 3-digit strings |
+| **Bingo18** | [data/bingo18.jsonl](data/bingo18.jsonl) | [/bingo18/](https://vietvudanh.github.io/vietlott-data/bingo18/) | [Vietlott Bingo18](https://vietlott.vn/vi/san-pham/bingo-18/ket-qua.html) | `int[3]`: 3 numbers (1–6), plus `total` (3–18) & `large_small` |
 """
 
     @staticmethod
@@ -309,7 +309,7 @@ class ReadmeGenerator:
         last_appearance = last_appearance.with_columns(
             (pl.lit(latest_date) - pl.col("last_date")).dt.total_days().alias("days_since")
         )
-        last_appearance = last_appearance.sort("days_since", descending=True)
+        last_appearance = last_appearance.sort(["days_since", "result"], descending=[True, False])
         return last_appearance
 
     def _get_data_overview(self) -> str:
@@ -340,16 +340,16 @@ class ReadmeGenerator:
             return df_to_markdown(df_stats)
         return "No data available"
 
-    def _generate_power655_analysis(self, df: pl.DataFrame) -> str:
+    def _generate_power655_analysis(self, df: pl.DataFrame, now: Optional[datetime] = None) -> str:
         """Generate detailed Power 6/55 analysis section."""
         if df.is_empty():
-            return "## Power 6/55 Analysis\n\n> No data available for analysis.\n"
+            return "## Power 6/55 Analysis\n\n> No data available for analysis."
 
         try:
             # Calculate stats for different periods
             stats_all = self._balance_long_df(self._calculate_stats(df))
 
-            current_date = datetime.now().date()
+            current_date = (now or datetime.now()).date()
             stats_30d = self._balance_long_df(
                 self._calculate_stats(df.filter(pl.col("date") >= (current_date - timedelta(days=30))))
             )
@@ -360,11 +360,17 @@ class ReadmeGenerator:
                 self._calculate_stats(df.filter(pl.col("date") >= (current_date - timedelta(days=90))))
             )
 
-            recent_results = df.head(10)
+            recent_cols = ["date", "id", "result", "process_time"]
+            recent_results = (
+                df.head(10)
+                .with_columns([pl.lit("").alias(c) for c in recent_cols if c not in df.columns])
+                .select(recent_cols)
+            )
 
             # Days since last appearance
             days_since_all = self._calculate_days_since_last_appearance(df)
             top10_days_since = days_since_all.head(10)
+            days_since_balanced = self._balance_long_df(days_since_all.sort("result"))
 
             # Convert to markdown
             recent_results_md = df_to_markdown(recent_results)
@@ -373,7 +379,7 @@ class ReadmeGenerator:
             stats_60d_md = df_to_markdown(stats_60d)
             stats_90d_md = df_to_markdown(stats_90d)
             top10_days_since_md = df_to_markdown(top10_days_since)
-            days_since_all_md = df_to_markdown(days_since_all.sort("result"))
+            days_since_all_md = df_to_markdown(days_since_balanced)
 
             return f"""## Power 6/55 Analysis
 
@@ -398,14 +404,12 @@ class ReadmeGenerator:
 {top10_days_since_md}
 
 ### Days Since Last Appearance - All Numbers
-{days_since_all_md}
-
-"""
+{days_since_all_md}"""
         except Exception as e:
             logger.exception(f"Error generating Power 6/55 analysis: {e}")
-            return "## Power 6/55 Analysis\n\n> Error generating analysis.\n"
+            return "## Power 6/55 Analysis\n\n> Error generating analysis."
 
-    def generate_readme(self) -> str:
+    def generate_readme(self, now: Optional[datetime] = None) -> str:
         """Generate the complete README content."""
         logger.info("Starting README generation...")
 
@@ -416,33 +420,22 @@ class ReadmeGenerator:
         header = self.templates.get_header()
         toc = self.templates.get_toc()
         data_overview = self._get_data_overview()
-        power655_analysis = self._generate_power655_analysis(df_power655)
+        power655_analysis = self._generate_power655_analysis(df_power655, now=now)
         how_it_works = self.templates.get_how_it_works()
         install_section = self.templates.get_install_section()
 
-        # Combine all sections
-        readme_content = f"""{header}
-
-{toc}
-
-## Predictions
-
-Prediction models are at [/src/machine_learning](./src/machine_learning/).
-
-For background on these models, see the [Machine Learning README](./src/machine_learning/).
-
-## Data Statistics
-
-{data_overview}
-
-{power655_analysis}
-
-{how_it_works}
-
-{install_section}
-"""
-
-        return readme_content
+        sections = [
+            header.strip(),
+            toc.strip(),
+            "## Predictions\n\n"
+            "Prediction models are at [/src/machine_learning](./src/machine_learning/).\n\n"
+            "For background on these models, see the [Machine Learning README](./src/machine_learning/).",
+            f"## Data Statistics\n\n{data_overview}",
+            power655_analysis.strip(),
+            how_it_works.strip(),
+            install_section.strip(),
+        ]
+        return "\n\n".join(sections) + "\n"
 
     def save_readme(self, output_path: Optional[Path] = None) -> None:
         """Generate and save README to file."""
