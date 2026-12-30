@@ -20,4 +20,4 @@ jobs:
           # Use GitHub CLI to sync the fork natively
           gh repo sync ${{ github.repository }} -b main
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.SYNC_TOKEN }}
