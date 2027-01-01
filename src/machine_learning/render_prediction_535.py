@@ -45,10 +45,10 @@ markdown, plus a log line per strategy via
 :meth:`log_next_draw_numbers`.
 """
 
-import json
 from pathlib import Path
 from typing import ClassVar, List, Optional, Set, Tuple
 
+import pendulum
 import polars as pl
 from loguru import logger
 
@@ -57,8 +57,8 @@ from machine_learning.strategies import (
     AntiShareStrategy,
     ClusterStrategy,
     HybridStrategy,
-    PatternStrategy,
     QuasiRandomStrategy,
+    RandomModel,
     SlotSamplerStrategy,
     SteinerStrategy,
 )
@@ -108,9 +108,14 @@ class Power535PredictionSummaryGenerator(BasePowerPredictionSummaryGenerator):
         if not self.PRIZE_FILE.exists():
             return split_ids, pending, latest
 
-        with self.PRIZE_FILE.open("r", encoding="utf-8") as f:
-            records = [json.loads(line) for line in f if line.strip()]
-        for rec in sorted(records, key=lambda r: int(r["id"])):
+        records = {int(rec["id"]): rec for rec in pl.read_ndjson(self.PRIZE_FILE).to_dicts()}
+        previous_id: Optional[int] = None
+        for draw_id, rec in sorted(records.items()):
+            # A missing draw may have been the winning or the split one, so
+            # a trigger from before the gap can no longer be trusted.
+            if previous_id is not None and draw_id != previous_id + 1:
+                pending = None
+            previous_id = draw_id
             jackpot = next((p for p in rec["prizes"] if p["prize_name"] == self.JACKPOT_PRIZE_NAME), None)
             if jackpot is None:
                 continue
@@ -118,13 +123,13 @@ class Power535PredictionSummaryGenerator(BasePowerPredictionSummaryGenerator):
             value = int(str(jackpot["prize_value"]).replace(".", "") or 0)
             won = int(str(jackpot["winners_count"]).replace(".", "") or 0) > 0
             # Two draws a day since launch: even ids are the 21:00 session.
-            is_split = pending is not None and int(latest) % 2 == 0 and pending < rec["date"]
+            is_split = pending is not None and draw_id % 2 == 0 and pending < str(rec["date"])
             if is_split:
                 split_ids.add(latest)
             if is_split or won:
                 pending = None
             elif pending is None and value > self.DD_THRESHOLD:
-                pending = rec["date"]
+                pending = str(rec["date"])
         return split_ids, pending, latest
 
     def _load_eligible_draw_ids(self, df: pl.DataFrame) -> Set[str] | None:
@@ -144,12 +149,15 @@ class Power535PredictionSummaryGenerator(BasePowerPredictionSummaryGenerator):
         _, pending, latest = self._scan_split_draws()
         if latest is None:
             return None
-        if pending:
-            verdict = (
-                f"Độc Đắc vượt 12 tỷ từ {pending}: kỳ 21h ngày kế tiếp là kỳ chia giải, nếu trước đó chưa ai trúng"
-            )
-        else:
+        split_at = pendulum.parse(pending, tz="Asia/Ho_Chi_Minh").add(days=1).at(21) if pending else None
+        if split_at is None:
             verdict = "chưa có kỳ chia giải sắp tới, nên chờ"
+        elif split_at > pendulum.now():
+            verdict = f"kỳ 21h ngày {split_at:%Y-%m-%d} là kỳ chia giải, nếu trước đó chưa ai trúng Độc Đắc"
+        else:
+            verdict = (
+                f"kỳ chia giải 21h ngày {split_at:%Y-%m-%d} đã qua, cần cập nhật dữ liệu giải để biết kỳ tiếp theo"
+            )
         return f"Theo dữ liệu giải đến kỳ #{latest}: {verdict}."
 
     def _extra_strategy_defs(self, df_pd) -> List[Tuple[str, PredictModel]]:
@@ -171,13 +179,15 @@ class Power535PredictionSummaryGenerator(BasePowerPredictionSummaryGenerator):
         """
         return [
             (
-                "Hybrid: Steiner (top 20) + Pattern (120d)",
+                "Hybrid: Steiner (top 20) + Random",
                 # Picked after a 611-variant sweep on the split draws.  Its
                 # result depends on the random seed: over 400 seeds the median
-                # ROI was -44%, so one lucky run is not evidence of an edge.
+                # ROI was about -43%, so one lucky run is no evidence of an edge.
                 HybridStrategy(
-                    base=self._make_voter(PatternStrategy, df_pd, self.TPD, lookback_days=120, pattern_weight=0.6),
-                    steiner=self._make_voter(SteinerStrategy, df_pd, 1, lookback_days=365),
+                    base=self._make_voter(RandomModel, df_pd, self.TPD).apply_product_config(self.config),
+                    steiner=self._make_voter(SteinerStrategy, df_pd, 1, lookback_days=365).apply_product_config(
+                        self.config
+                    ),
                     top_k=20,
                     time_predict=self.TPD,
                 ),

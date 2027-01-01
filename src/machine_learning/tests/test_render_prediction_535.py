@@ -5,9 +5,12 @@ Tests for Power535PredictionSummaryGenerator (render_prediction_535.py).
 import json
 import random
 from datetime import date, timedelta
+from pathlib import Path
 
 import pandas as pd
+import pendulum
 import polars as pl
+import pytest
 
 from machine_learning.render_prediction_535 import Power535PredictionSummaryGenerator
 
@@ -276,19 +279,9 @@ class TestPower535PredictionSummaryGenerator:
         content = out_file.read_text(encoding="utf-8")
         assert generator.PRODUCT_DISPLAY in content
 
-    def test_split_draws_use_only_prior_information(self, tmp_path, monkeypatch):
-        """A split draw is the 21:00 draw on the day after an unwon jackpot above 12B."""
-        draws = [
-            (1, "2026-01-01", "11.000.000.000", "0"),
-            (2, "2026-01-01", "12.500.000.000", "0"),  # passes the threshold
-            (3, "2026-01-02", "13.000.000.000", "0"),  # 13:00, not the split draw
-            (4, "2026-01-02", "14.000.000.000", "1"),  # split draw, even though it was won
-            (5, "2026-01-03", "13.000.000.000", "0"),
-            (6, "2026-01-03", "13.500.000.000", "1"),  # won the same day: no split follows
-            (7, "2026-01-04", "6.000.000.000", "0"),
-            (8, "2026-01-04", "12.100.000.000", "0"),  # split still to come
-        ]
-        path = tmp_path / "prizes.jsonl"
+    @staticmethod
+    def _write_prizes(path: Path, draws: list[tuple[int, str, str, str]]) -> None:
+        """Write (id, date, jackpot, winners) tuples in the crawled prize format."""
         path.write_text(
             "\n".join(
                 json.dumps(
@@ -301,11 +294,50 @@ class TestPower535PredictionSummaryGenerator:
                 for i, d, v, w in draws
             )
         )
+
+    def test_split_draws_use_only_prior_information(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        """A split draw is the 21:00 draw on the day after an unwon jackpot above 12B."""
+        path = tmp_path / "prizes.jsonl"
+        split = (4, "2026-01-02", "14.000.000.000", "0")
+        draws = [
+            (1, "2026-01-01", "11.000.000.000", "0"),
+            (2, "2026-01-01", "12.500.000.000", "0"),  # passes the threshold
+            (3, "2026-01-02", "13.000.000.000", "0"),  # 13:00, not the split draw
+            split,
+            split,  # crawled twice: must not arm another split
+            (5, "2026-01-03", "13.000.000.000", "0"),
+            (6, "2026-01-03", "13.500.000.000", "1"),  # won the same day: no split follows
+            (7, "2026-01-04", "6.000.000.000", "0"),
+            (8, "2026-01-04", "12.100.000.000", "0"),  # split still to come
+        ]
+        self._write_prizes(path, draws)
         monkeypatch.setattr(Power535PredictionSummaryGenerator, "PRIZE_FILE", path)
         generator = Power535PredictionSummaryGenerator()
 
         assert generator._scan_split_draws() == ({"00004"}, "2026-01-04", "00008")
-        assert "2026-01-04" in generator._jackpot_eligibility_line()
-        df = pl.DataFrame({"id": ["00003", "00004"]})
-        assert generator._load_eligible_draw_ids(df) == {"00004"}
+        assert generator._load_eligible_draw_ids(pl.DataFrame({"id": ["00003", "00004"]})) == {"00004"}
         assert generator._load_eligible_draw_ids(pl.DataFrame({"id": ["1"]})) is None
+
+        for hour, expected in ((20, "21h ngày 2026-01-05 là kỳ chia giải"), (22, "đã qua")):
+            now = pendulum.datetime(2026, 1, 5, hour, tz="Asia/Ho_Chi_Minh")
+            monkeypatch.setattr(pendulum, "now", lambda now=now: now)
+            assert expected in generator._jackpot_eligibility_line()
+
+    def test_split_draws_ignore_triggers_before_a_data_gap(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A missing draw may hold the winner, so no split is inferred across it."""
+        path = tmp_path / "prizes.jsonl"
+        self._write_prizes(path, [(2, "2026-01-01", "12.500.000.000", "0"), (4, "2026-01-02", "6.000.000.000", "0")])
+        monkeypatch.setattr(Power535PredictionSummaryGenerator, "PRIZE_FILE", path)
+
+        assert Power535PredictionSummaryGenerator()._scan_split_draws() == (set(), None, "00004")
+
+    def test_steiner_random_hybrid_uses_power_535_settings(self) -> None:
+        """Nested strategies must sample five main numbers, not the 6/55 defaults."""
+        generator = Power535PredictionSummaryGenerator()
+        model = dict(generator._extra_strategy_defs(_make_535_df(n=60)))["Hybrid: Steiner (top 20) + Random"]
+
+        for voter in (model.base, model.steiner):
+            assert voter.number_predict == 5
+            assert voter.has_special
