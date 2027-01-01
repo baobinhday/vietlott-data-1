@@ -2,6 +2,7 @@
 Tests for Power535PredictionSummaryGenerator (render_prediction_535.py).
 """
 
+import json
 import random
 from datetime import date, timedelta
 
@@ -274,3 +275,37 @@ class TestPower535PredictionSummaryGenerator:
         assert out_file.exists()
         content = out_file.read_text(encoding="utf-8")
         assert generator.PRODUCT_DISPLAY in content
+
+    def test_split_draws_use_only_prior_information(self, tmp_path, monkeypatch):
+        """A split draw is the 21:00 draw on the day after an unwon jackpot above 12B."""
+        draws = [
+            (1, "2026-01-01", "11.000.000.000", "0"),
+            (2, "2026-01-01", "12.500.000.000", "0"),  # passes the threshold
+            (3, "2026-01-02", "13.000.000.000", "0"),  # 13:00, not the split draw
+            (4, "2026-01-02", "14.000.000.000", "1"),  # split draw, even though it was won
+            (5, "2026-01-03", "13.000.000.000", "0"),
+            (6, "2026-01-03", "13.500.000.000", "1"),  # won the same day: no split follows
+            (7, "2026-01-04", "6.000.000.000", "0"),
+            (8, "2026-01-04", "12.100.000.000", "0"),  # split still to come
+        ]
+        path = tmp_path / "prizes.jsonl"
+        path.write_text(
+            "\n".join(
+                json.dumps(
+                    {
+                        "id": f"{i:05d}",
+                        "date": d,
+                        "prizes": [{"prize_name": "Giải Độc Đắc", "prize_value": v, "winners_count": w}],
+                    }
+                )
+                for i, d, v, w in draws
+            )
+        )
+        monkeypatch.setattr(Power535PredictionSummaryGenerator, "PRIZE_FILE", path)
+        generator = Power535PredictionSummaryGenerator()
+
+        assert generator._scan_split_draws() == ({"00004"}, "2026-01-04", "00008")
+        assert "2026-01-04" in generator._jackpot_eligibility_line()
+        df = pl.DataFrame({"id": ["00003", "00004"]})
+        assert generator._load_eligible_draw_ids(df) == {"00004"}
+        assert generator._load_eligible_draw_ids(pl.DataFrame({"id": ["1"]})) is None
