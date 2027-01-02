@@ -121,3 +121,11 @@ def test_failures_are_counted_across_products(tmp_path: Path, monkeypatch: pytes
     crawl_prizes.main.callback(product="all", workers=1, limit=None)
 
     assert len(asked) == crawl_prizes.MAX_CONSECUTIVE_FAILURES
+
+
+@pytest.mark.parametrize("raw", ["null", "[]", "{}", '"x"', '{"live_ky": "01104", "giai": null}', "<html></html>", ""])
+def test_malformed_feed_does_not_stop_the_crawl(raw: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(prize_sources, "_get", lambda url: raw)
+
+    for product in PRODUCTS:
+        assert prize_sources.fetch_media_prizes(product, [LATEST_535]) == {}

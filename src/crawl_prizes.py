@@ -33,7 +33,7 @@ MAX_CONSECUTIVE_FAILURES = 5
 class FailureBreaker:
     """Stops requests to vietlott.vn after several failures in a row, so a block is not hammered."""
 
-    def __init__(self, limit: int = MAX_CONSECUTIVE_FAILURES):
+    def __init__(self, limit: int = MAX_CONSECUTIVE_FAILURES) -> None:
         self.limit = limit
         self.failures = 0
         self._lock = threading.Lock()

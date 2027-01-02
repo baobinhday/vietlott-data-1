@@ -90,6 +90,8 @@ def _build_prizes(names: List[str], winners: List[int], values: List[int]) -> Li
 def parse_media_feed(product: str, raw: str) -> Dict[str, Any]:
     """Parse an official feed into {"id", "signature", "prizes"}."""
     feed = json.loads(raw.lstrip("\ufeff"))
+    if not isinstance(feed, dict):
+        raise ValueError(f"feed is not a JSON object: {type(feed).__name__}")
     jackpot_winners = feed.get("slgj", [])
     if not isinstance(jackpot_winners, list):
         jackpot_winners = [jackpot_winners]
