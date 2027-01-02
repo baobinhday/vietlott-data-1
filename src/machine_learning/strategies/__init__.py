@@ -80,6 +80,7 @@ from .pair_frequency import PairFrequencyStrategy
 from .pattern import PatternStrategy
 from .quasirandom import QuasiRandomStrategy
 from .random_strategy import RandomModel
+from .skip_recent_hot import SkipRecentHotStrategy
 from .slotsampler import SlotSamplerStrategy
 from .steiner import SteinerStrategy
 
@@ -101,6 +102,7 @@ __all__ = [
     "InverseHybridTrioStrategy",
     "AntiShareStrategy",
     "ClusterStrategy",
+    "SkipRecentHotStrategy",
     "PackingScheduler",
     "SlotSamplerStrategy",
     "QuasiRandomStrategy",

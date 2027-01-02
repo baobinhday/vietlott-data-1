@@ -59,6 +59,7 @@ from machine_learning.strategies import (
     HybridStrategy,
     QuasiRandomStrategy,
     RandomModel,
+    SkipRecentHotStrategy,
     SlotSamplerStrategy,
     SteinerStrategy,
 )
@@ -191,6 +192,13 @@ class Power535PredictionSummaryGenerator(BasePowerPredictionSummaryGenerator):
                     top_k=20,
                     time_predict=self.TPD,
                 ),
+            ),
+            (
+                "Skip Recent Hot (skip 45, window 10, top 10)",
+                # Best-looking of 884 settings on the split draws, not a proven edge:
+                # 75% of 150 seeds end in profit, but about 80% of the gains come from
+                # draw 00054 and skipping 43 or 46 draws instead mostly loses.
+                self._make_voter(SkipRecentHotStrategy, df_pd, self.TPD, skip_draws=45, window_draws=10, pool_size=10),
             ),
             (
                 "AntiShare Strategy",

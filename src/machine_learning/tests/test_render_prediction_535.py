@@ -13,6 +13,7 @@ import polars as pl
 import pytest
 
 from machine_learning.render_prediction_535 import Power535PredictionSummaryGenerator
+from machine_learning.strategies import SkipRecentHotStrategy
 
 
 def _make_535_df(n: int = 20, seed: int = 42) -> pd.DataFrame:
@@ -341,3 +342,28 @@ class TestPower535PredictionSummaryGenerator:
         for voter in (model.base, model.steiner):
             assert voter.number_predict == 5
             assert voter.has_special
+
+    def test_skip_recent_hot_ignores_recent_draws(self) -> None:
+        """Only the window before the skipped draws decides the pool, and tickets are reproducible."""
+        rows = [
+            {"date": date(2026, 1, 1) + timedelta(days=i), "id": f"{i:05d}", "result": mains + [1]}
+            for i, mains in enumerate([[21, 22, 23, 24, 25]] * 5 + [[1, 2, 3, 4, 5]] * 3 + [[11, 12, 13, 14, 15]] * 4)
+        ]
+        target = date(2026, 1, 13)
+
+        def build() -> SkipRecentHotStrategy:
+            model = SkipRecentHotStrategy(
+                pd.DataFrame(rows), min_val=1, max_val=35, skip_draws=4, window_draws=3, pool_size=5
+            )
+            return model.apply_product_config(Power535PredictionSummaryGenerator().config)
+
+        assert build().propose_top_numbers(target, 5) == [1, 2, 3, 4, 5]
+        assert build().predict(target) == [1, 2, 3, 4, 5]
+        # Draws on or after the target date must not leak in.
+        assert build().propose_top_numbers(date(2026, 1, 10), 5) == [21, 22, 23, 24, 25]
+
+        model, again = build(), build()
+        model.pool_size = again.pool_size = 10
+        tickets = [model.predict(target) for _ in range(4)]
+        assert tickets == [again.predict(target) for _ in range(4)]
+        assert len({tuple(t) for t in tickets}) == 4
