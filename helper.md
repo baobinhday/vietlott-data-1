@@ -283,6 +283,16 @@ uv run python src/crawl_prizes.py --product power655 --limit 10
 uv run python src/crawl_prizes.py --product all --workers 10
 ```
 
+### 10.1.1 Thứ tự nguồn dữ liệu
+
+Với mỗi kỳ còn thiếu, script thử lần lượt và chỉ ghi khi bộ số khớp với `data/<product>.jsonl` (bước 1 và 3):
+
+1. `media.vietlott.vn`: JSON chính thức, chỉ có kỳ mới nhất.
+2. Trang từng kỳ trên `vietlott.vn`. Lỗi 5 lần liên tiếp thì ngừng hỏi trang này.
+3. `xskt.com.vn`: nguồn dự phòng, trang 30 ngày rồi đến trang 200 ngày nếu vẫn thiếu.
+
+Dòng lấy từ bước 1 hoặc 3 có thêm trường `"source"`. Kỳ nào không nguồn nào có sẽ được báo trong log và thử lại ở lần chạy sau.
+
 ### 10.2 Định dạng dữ liệu đầu ra (`data/<product>_prizes.jsonl`)
 
 Mỗi dòng đại diện cho một kỳ quay với đầy đủ thông tin các hạng giải thưởng:

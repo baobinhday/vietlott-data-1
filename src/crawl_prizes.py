@@ -3,15 +3,18 @@ Module to crawl prize values for each Vietlott draw and save to data/<product>_p
 """
 
 import json
+import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Callable, Dict, List, Optional
 
 import click
 import pendulum
 import requests
 from bs4 import BeautifulSoup
 from loguru import logger
+
+from prize_sources import MEDIA_SOURCE, XSKT_SOURCE, fetch_media_prizes, fetch_xskt_prizes
 
 PROJECT_ROOT = Path(__file__).parent.parent
 DATA_DIR = PROJECT_ROOT / "data"
@@ -23,6 +26,29 @@ PRODUCT_URL_MAP = {
     "3d_pro": "https://vietlott.vn/vi/trung-thuong/ket-qua-trung-thuong/max-3dpro?id={id}&nocatche=1",
     "power535": "https://vietlott.vn/vi/trung-thuong/ket-qua-trung-thuong/535?id={id}&nocatche=1",
 }
+
+MAX_CONSECUTIVE_FAILURES = 5
+
+
+class FailureBreaker:
+    """Stops requests to vietlott.vn after several failures in a row, so a block is not hammered."""
+
+    def __init__(self, limit: int = MAX_CONSECUTIVE_FAILURES):
+        self.limit = limit
+        self.failures = 0
+        self._lock = threading.Lock()
+
+    @property
+    def is_open(self) -> bool:
+        return self.failures >= self.limit
+
+    def record(self, success: bool) -> None:
+        """Count a failure, or reset the count on success. Once open, it stays open."""
+        with self._lock:
+            if not self.is_open:
+                self.failures = 0 if success else self.failures + 1
+                if self.is_open:
+                    logger.warning(f"vietlott.vn gave no prize table {self.limit} times in a row, stop asking it.")
 
 
 def parse_prize_table(html_text: str) -> List[Dict[str, str]]:
@@ -129,29 +155,61 @@ def crawl_product_prizes(product: str, max_workers: int = 5, limit: Optional[int
         logger.info(f"Product {product} is already up to date.")
         return
 
-    # Open output file in append mode
-    with open(output_file, "a", encoding="utf-8") as out_f, ThreadPoolExecutor(max_workers=max_workers) as executor:
-        future_to_draw = {executor.submit(fetch_draw_prizes, product, draw["id"]): draw for draw in draws_to_crawl}
-
+    with open(output_file, "a", encoding="utf-8") as out_f:
         count = 0
-        for future in as_completed(future_to_draw):
-            draw = future_to_draw[future]
-            try:
-                prizes = future.result()
-                if prizes:
-                    record = {
-                        "date": draw.get("date"),
-                        "id": draw.get("id"),
-                        "prizes": prizes,
-                        "process_time": pendulum.now().to_iso8601_string(),
-                    }
-                    out_f.write(json.dumps(record, ensure_ascii=False) + "\n")
-                    out_f.flush()
-                    count += 1
-                    if count % 50 == 0:
-                        logger.info(f"Product {product}: Progress {count}/{len(draws_to_crawl)}")
-            except Exception as e:
-                logger.error(f"Failed processing draw {draw.get('id')}: {e}")
+
+        def save(draw: dict, prizes: List[Dict[str, str]], source: Optional[str] = None) -> None:
+            nonlocal count
+            record = {
+                "date": draw.get("date"),
+                "id": draw.get("id"),
+                "prizes": prizes,
+                "process_time": pendulum.now().to_iso8601_string(),
+            }
+            if source:
+                record["source"] = source
+            out_f.write(json.dumps(record, ensure_ascii=False) + "\n")
+            out_f.flush()
+            remaining.pop(draw["id"])
+            count += 1
+            if count % 50 == 0:
+                logger.info(f"Product {product}: Progress {count}/{len(draws_to_crawl)}")
+
+        def save_from(fetch: Callable[..., Dict[str, List[Dict[str, str]]]], source: str) -> None:
+            found = fetch(product, list(remaining.values()))
+            for draw_id, prizes in found.items():
+                save(remaining[draw_id], prizes, source)
+            logger.info(f"Product {product}: {len(found)} draws from {source}.")
+
+        remaining = {draw["id"]: draw for draw in draws_to_crawl}
+        save_from(fetch_media_prizes, MEDIA_SOURCE)
+
+        breaker = FailureBreaker()
+
+        def fetch_page(draw_id: str) -> List[Dict[str, str]]:
+            if breaker.is_open:
+                return []
+            prizes = fetch_draw_prizes(product, draw_id)
+            breaker.record(bool(prizes))
+            return prizes
+
+        with ThreadPoolExecutor(max_workers=max_workers) as executor:
+            future_to_draw = {executor.submit(fetch_page, draw_id): draw for draw_id, draw in remaining.items()}
+            for future in as_completed(future_to_draw):
+                draw = future_to_draw[future]
+                try:
+                    prizes = future.result()
+                    if prizes:
+                        save(draw, prizes)
+                except Exception as e:
+                    logger.error(f"Failed processing draw {draw.get('id')}: {e}")
+
+        if remaining:
+            save_from(fetch_xskt_prizes, XSKT_SOURCE)
+        if remaining:
+            logger.warning(
+                f"Product {product}: still no prize table for {len(remaining)} draws: {sorted(remaining)[:20]}"
+            )
 
     logger.info(f"Finished crawling prizes for {product}. Added {count} new records to {output_file.name}.")
     if count > 0:
