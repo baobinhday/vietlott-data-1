@@ -107,3 +107,17 @@ def test_crawl_stops_asking_vietlott_after_repeated_failures(tmp_path: Path, mon
 
     assert len(asked) == crawl_prizes.MAX_CONSECUTIVE_FAILURES
     assert list(records) == ["01103"]
+
+
+def test_failures_are_counted_across_products(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    asked: list[str] = []
+    monkeypatch.setattr(crawl_prizes, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(crawl_prizes, "fetch_draw_prizes", lambda product, draw_id: asked.append(product) or [])
+    monkeypatch.setattr(prize_sources, "_get", lambda url: None)
+    for product in PRODUCTS:
+        draws = [{"id": f"{i:05d}", "date": "2027-01-01", "result": [1]} for i in range(3)]
+        (tmp_path / f"{product}.jsonl").write_text("".join(json.dumps(d) + "\n" for d in draws), encoding="utf-8")
+
+    crawl_prizes.main.callback(product="all", workers=1, limit=None)
+
+    assert len(asked) == crawl_prizes.MAX_CONSECUTIVE_FAILURES

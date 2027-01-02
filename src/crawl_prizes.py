@@ -110,11 +110,14 @@ def fetch_draw_prizes(product: str, draw_id: str) -> List[Dict[str, str]]:
     return []
 
 
-def crawl_product_prizes(product: str, max_workers: int = 5, limit: Optional[int] = None):
+def crawl_product_prizes(
+    product: str, max_workers: int = 5, limit: Optional[int] = None, breaker: Optional[FailureBreaker] = None
+) -> None:
     """
     Crawl prize data for all draws of a given product.
     Reads from data/<product>.jsonl and writes to data/<product>_prizes.jsonl
     """
+    breaker = breaker or FailureBreaker()
     input_file = DATA_DIR / f"{product}.jsonl"
     output_file = DATA_DIR / f"{product}_prizes.jsonl"
 
@@ -184,8 +187,6 @@ def crawl_product_prizes(product: str, max_workers: int = 5, limit: Optional[int
         remaining = {draw["id"]: draw for draw in draws_to_crawl}
         save_from(fetch_media_prizes, MEDIA_SOURCE)
 
-        breaker = FailureBreaker()
-
         def fetch_page(draw_id: str) -> List[Dict[str, str]]:
             if breaker.is_open:
                 return []
@@ -232,9 +233,10 @@ def main(product: str, workers: int, limit: Optional[int]):
     Crawl prize data for each Vietlott draw and save to data/<product>_prizes.jsonl
     """
     products = list(PRODUCT_URL_MAP.keys()) if product == "all" else [product]
+    breaker = FailureBreaker()
     for p in products:
         logger.info(f"Starting prize crawl for product: {p}")
-        crawl_product_prizes(product=p, max_workers=workers, limit=limit)
+        crawl_product_prizes(product=p, max_workers=workers, limit=limit, breaker=breaker)
 
 
 if __name__ == "__main__":
